@@ -11,7 +11,7 @@ ns.templateReport = {}
 local ROW_HEIGHT = 24
 -- Columns are anchored to the right edge, so extra width only grows the Item column,
 -- which is also what gives the footer room for its last toggle.
-local FRAME_W, FRAME_H = 980, 520
+local FRAME_W, FRAME_H = 1036, 520
 local ICON = "Interface\\Icons\\INV_Misc_Bag_10"
 
 -- Column x offsets measured from the RIGHT edge of a row, plus widths.
@@ -21,15 +21,17 @@ local COL = {
 	ah     = { x = -160, w = 44 },
 	guild  = { x = -210, w = 48 },
 	bank   = { x = -260, w = 48 },
-	bankmax = { x = -352, w = 90 },
-	want   = { x = -454, w = 96 },
-	inbank = { x = -514, w = 56 },
-	have   = { x = -572, w = 54 },
+	vendor = { x = -324, w = 62 },
+	bankmax = { x = -416, w = 90 },
+	want   = { x = -518, w = 96 },
+	inbank = { x = -578, w = 56 },
+	have   = { x = -636, w = 54 },
 	nameLeft = 52,
-	nameRight = -580,
+	nameRight = -644,
 }
 
 local SOURCE_TIPS = {
+	vendor = "Buy from any merchant that sells it, up to Max carried.",
 	bank   = "Withdraw from your bank when short. With Extras ticked, deposit the surplus too.",
 	guild  = "Withdraw from any guild bank tab you can view when short (respects withdrawal limits). With Extras ticked, deposit the surplus into the tab you have open.",
 	ah     = "At the auction house, Restock searches for what you are short of in Auctionator with the amount filled in. You confirm each purchase.\nCounts your bank too, and also buys the Max in bank when Deposit extra is ticked.",
@@ -308,6 +310,7 @@ local hName = CreateHeaderButton("name", "Item")
 hName:SetPoint("TOPLEFT", header, "TOPLEFT", 0, 0)
 hName:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", COL.nameRight, 0)
 local HEADER_TIPS = {
+	vendor = { "Vendor", SOURCE_TIPS.vendor },
 	bank   = { "Bank", SOURCE_TIPS.bank },
 	guild  = { "Guild bank", SOURCE_TIPS.guild },
 	ah     = { "Auction house", SOURCE_TIPS.ah },
@@ -316,8 +319,8 @@ local HEADER_TIPS = {
 	extras = { "Deposit extra", "Ticked: anything over Max carried goes into the bank (up to Max in bank) or guild bank when you open it.\nNeeds Bank or Guild ticked." },
 	inbank = { "In bank", "How many are in your personal bank (updates when you open it)." },
 }
-local HEADER_ORDER = { "have", "inbank", "want", "bankmax", "bank", "guild", "ah", "extras" }
-local HEADER_TITLES = { have = "Have", inbank = "In bank", want = "Max carried", bankmax = "Max in bank", bank = "Bank", guild = "Guild", ah = "AH", extras = "Deposit extra" }
+local HEADER_ORDER = { "have", "inbank", "want", "bankmax", "vendor", "bank", "guild", "ah", "extras" }
+local HEADER_TITLES = { have = "Have", inbank = "In bank", want = "Max carried", bankmax = "Max in bank", vendor = "Vendor", bank = "Bank", guild = "Guild", ah = "AH", extras = "Deposit extra" }
 for i, key in ipairs(HEADER_ORDER) do
 	local b = CreateHeaderButton(key, HEADER_TITLES[key])
 	b:SetPoint("TOPLEFT", header, "TOPRIGHT", COL[key].x, 0)
@@ -628,7 +631,7 @@ local function CreateRow(index)
 
 	row:SetScript("OnEnter", function(self) UpdateHover() ShowItemTooltip(self, self.itemID) end)
 	row:SetScript("OnLeave", function() UpdateHover() GameTooltip:Hide() end)
-	for _, child in ipairs({ row.check, row.want, row.bankMax, row.src.bank, row.src.guild, row.src.ah, row.extras, row.del }) do
+	for _, child in ipairs({ row.check, row.want, row.bankMax, row.src.vendor, row.src.bank, row.src.guild, row.src.ah, row.extras, row.del }) do
 		if child.HookScript then
 			child:HookScript("OnEnter", UpdateHover)
 			child:HookScript("OnLeave", UpdateHover)
@@ -662,7 +665,7 @@ local function SortList(list)
 		elseif key == "inbank" then av, bv = a.bank, b.bank
 		elseif key == "want" then av, bv = a.cfg.want, b.cfg.want
 		elseif key == "bankmax" then av, bv = a.cfg.bankMax or math.huge, b.cfg.bankMax or math.huge
-		elseif key == "bank" or key == "guild" or key == "ah" then av, bv = a.cfg[key] and 1 or 0, b.cfg[key] and 1 or 0
+		elseif key == "vendor" or key == "bank" or key == "guild" or key == "ah" then av, bv = a.cfg[key] and 1 or 0, b.cfg[key] and 1 or 0
 		elseif key == "extras" then av, bv = a.cfg.deposit and 1 or 0, b.cfg.deposit and 1 or 0
 		else av, bv = a.name:lower(), b.name:lower()
 		end
@@ -705,10 +708,11 @@ local function CreateToggle(anchor, x, label, settingKey, tooltip)
 end
 
 local toggles = {}
-toggles[1] = CreateToggle(countText, 24, "Auto bank", "autoBank", "Move items automatically whenever you open your bank.\nHold shift as it opens to skip that one visit.")
+toggles[5] = CreateToggle(countText, 24, "Auto vendor", "autoVendor", "Buy the items with Vendor ticked whenever you open a merchant.\nHold shift as it opens to skip that one visit.")
+toggles[1] = CreateToggle(toggles[5].label, 12, "Auto bank", "autoBank", "Move items automatically whenever you open your bank.\nHold shift as it opens to skip that one visit.")
 toggles[2] = CreateToggle(toggles[1].label, 12, "Auto guild", "autoGuild", "Move items automatically whenever you open the guild bank.\nHold shift as it opens to skip that one visit.")
 toggles[3] = CreateToggle(toggles[2].label, 12, "Shift skips", "shiftSkips",
-	"Hold shift as the bank or guild bank opens and Stockpile leaves it alone for that visit.\nThe Restock button and /stockpile bank or guild still work.")
+	"Hold shift as a vendor, bank or guild bank opens and Stockpile leaves it alone for that visit.\nThe Restock button and /stockpile vendor, bank or guild still work.")
 toggles[4] = CreateToggle(toggles[3].label, 12, "Chat", "announce", "Print a summary in chat after restocking.")
 
 local nowButton = CreateFrame("Button", nil, footer, "UIPanelButtonTemplate")
@@ -717,7 +721,7 @@ nowButton:SetPoint("RIGHT", footer, "RIGHT", -2, 0)
 nowButton:SetText("Restock now")
 nowButton:SetScript("OnClick", function() Restocker:RunOpen(true) end)
 nowButton:SetScript("OnEnter", function(self)
-	ShowTextTooltip(self, "Restock now", "Runs a restock pass against whatever is open: your bank, the guild bank or the auction house.")
+	ShowTextTooltip(self, "Restock now", "Runs a restock pass against whatever is open: a merchant, your bank, the guild bank or the auction house.")
 end)
 nowButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -941,7 +945,7 @@ function UI:Refresh()
 		countText:SetText(string.format("%d item%s", total, total == 1 and "" or "s"))
 	end
 	for _, cb in ipairs(toggles) do cb:SetChecked(s[cb.settingKey]) end
-	nowButton:SetEnabled(Restocker.bankOpen or Restocker.guildOpen or Restocker.auctionOpen or false)
+	nowButton:SetEnabled(Restocker.merchantOpen or Restocker.bankOpen or Restocker.guildOpen or Restocker.auctionOpen or false)
 end
 
 -- ------------------------------------------------------------------
@@ -966,7 +970,7 @@ function UI:RestorePosition()
 end
 
 -- ------------------------------------------------------------------
--- "Restock" button on the bank and auction house windows
+-- "Restock" button on the merchant, bank and auction house windows
 -- ------------------------------------------------------------------
 local function AttachButton(parentName, key, onClick)
 	local parent = _G[parentName]
@@ -981,6 +985,12 @@ local function AttachButton(parentName, key, onClick)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	UI[key] = b
 	if ns.SkinAttached then ns.SkinAttached(b) end
+end
+
+function UI:OnMerchantShow()
+	AttachButton("MerchantFrame", "merchantButton", function(_, button)
+		if button == "RightButton" then UI:Toggle() else Restocker:RunVendor(true) end
+	end)
 end
 
 function UI:OnBankShow()

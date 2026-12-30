@@ -33,6 +33,24 @@ local function GetSlotInfo(bag, slot)
 end
 ns.GetSlotInfo = GetSlotInfo
 
+-- Merchant item info: this client uses C_MerchantFrame.GetItemInfo (a table); older ones the flat globals.
+local function GetMerchantInfo(idx)
+	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+		local info = C_MerchantFrame.GetItemInfo(idx)
+		if not info then return nil end
+		return info.name, info.texture, info.price, info.stackCount, info.numAvailable, info.isPurchasable
+	elseif GetMerchantItemInfo then
+		return GetMerchantItemInfo(idx)
+	end
+	return nil
+end
+
+local function FormatMoney(copper)
+	if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then return C_CurrencyInfo.GetCoinTextureString(copper) end
+	if GetCoinTextureString then return GetCoinTextureString(copper) end
+	return tostring(copper) .. "c"
+end
+
 function ns.Print(msg) print(ns.PREFIX .. msg) end
 local Print = ns.Print
 
@@ -45,6 +63,7 @@ end
 -- ------------------------------------------------------------------
 local DEFAULT_SETTINGS = {
 	announce = true,
+	autoVendor = true,	-- only buys items with Vendor ticked, which is off for new items
 	autoBank = true,
 	autoGuild = false,
 	shiftSkips = true,
@@ -56,8 +75,9 @@ local DEFAULT_SETTINGS = {
 	darkAlpha = 0.92,   -- background opacity of the Dark style
 }
 
--- Per-item sources are independent flags: cfg.bank, cfg.guild, cfg.ah.
+-- Per-item sources are independent flags: cfg.vendor, cfg.bank, cfg.guild, cfg.ah.
 ns.SOURCES = {
+	{ key = "vendor", label = "Vendor",     short = "Vendor" },
 	{ key = "bank",   label = "Bank",       short = "Bank" },
 	{ key = "guild",  label = "Guild bank", short = "Guild" },
 	{ key = "ah",     label = "Auction house", short = "AH" },
@@ -71,7 +91,7 @@ function ns.SourceLabel(cfg)
 end
 
 function ns.SourceOrder(cfg)
-	return (cfg.bank and 2 or 0) + (cfg.guild and 4 or 0) + (cfg.ah and 8 or 0)
+	return (cfg.vendor and 1 or 0) + (cfg.bank and 2 or 0) + (cfg.guild and 4 or 0) + (cfg.ah and 8 or 0)
 end
 
 -- Bank-type sources are where Extras can be deposited.
@@ -84,6 +104,10 @@ local function InitDB()
 	StockpileDB.settings = StockpileDB.settings or {}
 	for k, v in pairs(DEFAULT_SETTINGS) do
 		if StockpileDB.settings[k] == nil then StockpileDB.settings[k] = v end
+	end
+	-- An older version switched vendor buying off for everyone
+	if StockpileDB.settings.roganSafe then
+		StockpileDB.settings.autoVendor, StockpileDB.settings.roganSafe = true, nil
 	end
 	-- Sanitise item entries so a bad save can never break the list.
 	for id, cfg in pairs(StockpileDB.items) do
@@ -99,8 +123,7 @@ local function InitDB()
 				cfg.guild  = false
 				cfg.source = nil
 			end
-			-- Added while buying from vendors still existed and was the default source
-			if cfg.vendor ~= nil then cfg.bank, cfg.vendor = true, nil end
+			if cfg.vendor == nil then cfg.vendor = false end
 			if cfg.bank == nil then cfg.bank = false end
 			if cfg.guild == nil then cfg.guild = false end
 			cfg.bankMax = tonumber(cfg.bankMax)	-- nil: no limit
@@ -165,7 +188,7 @@ function Restocker:AddItem(itemID)
 	local _, _, _, _, _, _, _, stackCount = GetItemInfo(itemID)
 	ns.db.items[itemID] = {
 		want = (stackCount and stackCount > 0) and stackCount or 20,
-		bank = true, guild = false, ah = false,
+		vendor = false, bank = true, guild = false, ah = false,
 		enabled = true,
 		deposit = false,
 	}
@@ -193,11 +216,12 @@ end
 -- ------------------------------------------------------------------
 -- Which windows are open
 -- ------------------------------------------------------------------
+Restocker.merchantOpen = false
 Restocker.bankOpen = false
 Restocker.guildOpen = false
 Restocker.auctionOpen = false
 
--- Holding shift as the bank or guild bank opens skips that automatic pass.
+-- Holding shift as a vendor, bank or guild bank opens skips that automatic pass.
 -- Read at the moment the window opens: the passes are delayed by up to a second and
 -- the key is long released by the time they run.
 local function AutoSkipped(what)
@@ -205,6 +229,87 @@ local function AutoSkipped(what)
 	if not (IsShiftKeyDown and IsShiftKeyDown()) then return false end
 	Announce("shift held, so " .. what .. " was left alone. Use the Restock button or /stockpile " .. what .. " to run it.")
 	return true
+end
+
+function Restocker:RunVendor(manual)
+	if not self.merchantOpen then
+		if manual then Print("Open a vendor first.") end
+		return
+	end
+	local numItems = GetMerchantNumItems() or 0
+	local onSale = {}
+	for i = 1, numItems do
+		local id = GetMerchantItemID(i)
+		if id then onSale[id] = i end
+	end
+
+	-- Units: BuyMerchantItem's quantity and GetMerchantItemMaxStack are in ITEMS.
+	-- The merchant's price is for a bundle of `bundle` items (vendors sell food in 5s),
+	-- so the per-item price is price / bundle.
+	local budget, shortNote = GetMoney(), "short on gold"
+
+	local spent, plan = 0, {}
+	for itemID, cfg in pairs(ns.db.items) do
+		local idx = onSale[itemID]
+		if idx and cfg.enabled and cfg.vendor then
+			local have = ns.GetHave(itemID)
+			local need = cfg.want - have
+			if need > 0 then
+				local name, _, price, bundle, numAvailable, isPurchasable = GetMerchantInfo(idx)
+				if name and isPurchasable ~= false then
+					bundle = (bundle and bundle > 0) and bundle or 1
+					local unitPrice = (price or 0) / bundle
+					local qty = need
+					if numAvailable and numAvailable >= 0 then qty = math.min(qty, numAvailable * bundle) end
+					local maxPerCall = GetMerchantItemMaxStack and GetMerchantItemMaxStack(idx) or 0
+					if not maxPerCall or maxPerCall < 1 then maxPerCall = bundle end
+					local asked, short = 0, false
+					while qty > 0 do
+						local n = math.min(qty, maxPerCall)
+						if unitPrice > 0 then
+							local affordable = math.floor((budget - spent) / unitPrice)
+							if affordable <= 0 then short = true break end
+							if n > affordable then n, short = affordable, true end
+						end
+						BuyMerchantItem(idx, n)
+						spent = spent + unitPrice * n
+						asked = asked + n
+						qty = qty - n
+						if short then break end
+					end
+					if asked > 0 or short then
+						plan[#plan + 1] = { itemID = itemID, name = name, have = have, asked = asked, short = short }
+					end
+				end
+			end
+		end
+	end
+
+	if #plan == 0 then
+		if manual then Print("Nothing to buy here.") end
+		return
+	end
+
+	-- Report once the server has delivered, using what actually arrived in the bags.
+	C_Timer.After(1.0, function()
+		local lines = {}
+		for _, p in ipairs(plan) do
+			local got = math.max(0, ns.GetHave(p.itemID) - p.have)
+			local text
+			if got > 0 then
+				text = string.format("%dx %s", got, p.name)
+			else
+				text = string.format("|cffff6060no %s|r", p.name)
+			end
+			if p.short then
+				text = text .. " |cffff6060(" .. shortNote .. ")|r"
+			elseif got < p.asked then
+				text = text .. string.format(" |cffff6060(asked for %d)|r", p.asked)
+			end
+			lines[#lines + 1] = text
+		end
+		Announce(string.format("bought %s for about %s.", table.concat(lines, ", "), FormatMoney(math.floor(spent + 0.5))))
+	end)
 end
 
 -- ------------------------------------------------------------------
@@ -767,10 +872,11 @@ function Restocker:RunGuild(manual) self:RunStorage("guild", manual) end
 -- Runs whichever restock sources are currently open.
 function Restocker:RunOpen(manual)
 	local any = false
+	if self.merchantOpen then self:RunVendor(manual) any = true end
 	if self.bankOpen then self:RunBank(manual) any = true end
 	if self.guildOpen then self:RunGuild(manual) any = true end
 	if self.auctionOpen then self:RunAuction() any = true end
-	if not any and manual then Print("Open your bank, the guild bank or the auction house first.") end
+	if not any and manual then Print("Open a vendor, your bank, the guild bank or the auction house first.") end
 end
 
 -- ------------------------------------------------------------------
@@ -780,6 +886,8 @@ local function SafeRegister(event)
 	pcall(Restocker.RegisterEvent, Restocker, event)
 end
 SafeRegister("ADDON_LOADED")
+SafeRegister("MERCHANT_SHOW")
+SafeRegister("MERCHANT_CLOSED")
 SafeRegister("BANKFRAME_OPENED")
 SafeRegister("BANKFRAME_CLOSED")
 SafeRegister("GUILDBANKFRAME_OPENED")
@@ -807,6 +915,14 @@ Restocker:SetScript("OnEvent", function(self, event, arg1)
 			InitDB()
 			if ns.UI then ns.UI:OnDBReady() end
 		end
+	elseif event == "MERCHANT_SHOW" then
+		self.merchantOpen = true
+		if ns.UI then ns.UI:OnMerchantShow() end
+		if ns.db.settings.autoVendor and not AutoSkipped("vendor") then C_Timer.After(0.1, function() self:RunVendor(false) end) end
+		self:RequestRefresh()
+	elseif event == "MERCHANT_CLOSED" then
+		self.merchantOpen = false
+		self:RequestRefresh()
 	elseif event == "BANKFRAME_OPENED" then
 		self.bankOpen = true
 		ns.RefreshBankSnapshot()
@@ -930,6 +1046,8 @@ SlashCmdList.STOCKPILE = function(msg)
 	elseif msg == "trace" then
 		ns.db.settings.trace = not ns.db.settings.trace
 		Print("move tracing " .. (ns.db.settings.trace and "ON - every bank/guild move will be printed" or "off"))
+	elseif msg == "vendor" then
+		Restocker:RunVendor(true)
 	elseif msg == "bank" then
 		Restocker:RunBank(true)
 	elseif msg == "guild" then
@@ -940,7 +1058,7 @@ SlashCmdList.STOCKPILE = function(msg)
 		Restocker:RunOpen(true)
 	elseif msg == "help" then
 		Print("/stockpile - toggle the window")
-		print("   /stockpile now | bank | guild | ah - restock now (with that window open)")
+		print("   /stockpile now | vendor | bank | guild | ah - restock now (with that window open)")
 		print("   /stockpile minimap - show/hide the minimap button")
 		print("   /stockpile style [auto | blizzard | dark] - the window style (no word: the next one)")
 		print("   /stockpile debug - print which UI pieces resolved on this client")

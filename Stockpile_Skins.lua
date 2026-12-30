@@ -127,7 +127,7 @@ function ns.SkinRowQuality(row, quality)
 	for _, line in ipairs(row.qualityEdge) do line:SetColorTexture(r, g, b, 1) end
 end
 
--- The Restock button on the bank, guild bank and auction house windows sits on the game's own window,
+-- The Restock button on the merchant, bank, guild bank and auction house windows sits on the game's own window,
 -- so it follows that window: EllesmereUI dresses those windows, Dark leaves them as the game draws them.
 function ns.SkinAttached(button)
 	if not S() or Styles.Applied() ~= "eui" then return end
@@ -142,7 +142,7 @@ local function SkinAll()
 	Try("window", function() SkinWindow(P) end)
 	Try("look panel", function() SkinLook(P.look) end)
 	for _, row in pairs(P.rows) do ns.SkinRow(row) end
-	for _, key in ipairs({ "bankButton", "guildButton", "auctionButton" }) do
+	for _, key in ipairs({ "merchantButton", "bankButton", "guildButton", "auctionButton" }) do
 		if ns.UI[key] then ns.SkinAttached(ns.UI[key]) end
 	end
 end

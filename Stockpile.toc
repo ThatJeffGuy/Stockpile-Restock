@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Stockpile
+## Notes: Keep your bags topped up from the bank and the auction house. Drag items in, set how many you want.|n|cff00ccff/stockpile|r to open.
+## Author: Jon, changed by Jeff (bank max, auction house)
+## Version: 1.1.1-jeff1
+## LoadSavedVariablesFirst: 1
+## SavedVariablesPerCharacter: StockpileDB
+## OptionalDeps: Auctionator
+## IconTexture: Interface\Icons\INV_Misc_Bag_10
+
+Stockpile.xml
+Core.lua
+UI.lua
+Styles.lua
+Stockpile_Skins.lua

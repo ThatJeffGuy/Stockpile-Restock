@@ -51,6 +51,8 @@ local function FormatMoney(copper)
 	return tostring(copper) .. "c"
 end
 
+ns.FormatMoney = FormatMoney
+
 function ns.Print(msg) print(ns.PREFIX .. msg) end
 local Print = ns.Print
 
@@ -253,7 +255,7 @@ function Restocker:RunVendor(manual)
 		local idx = onSale[itemID]
 		if idx and cfg.enabled and cfg.vendor then
 			local have = ns.GetHave(itemID)
-			local need = cfg.want - have
+			local need = ns.ToBuyAtVendor(itemID, cfg)
 			if need > 0 then
 				local name, _, price, bundle, numAvailable, isPurchasable = GetMerchantInfo(idx)
 				if name and isPurchasable ~= false then
@@ -278,7 +280,7 @@ function Restocker:RunVendor(manual)
 						if short then break end
 					end
 					if asked > 0 or short then
-						plan[#plan + 1] = { itemID = itemID, name = name, have = have, asked = asked, short = short }
+						plan[#plan + 1] = { itemID = itemID, name = name, have = have, want = cfg.want, asked = asked, short = short }
 					end
 				end
 			end
@@ -292,9 +294,12 @@ function Restocker:RunVendor(manual)
 
 	-- Report once the server has delivered, using what actually arrived in the bags.
 	C_Timer.After(1.0, function()
-		local lines = {}
+		local lines, forBank = {}, {}
 		for _, p in ipairs(plan) do
-			local got = math.max(0, ns.GetHave(p.itemID) - p.have)
+			local now = ns.GetHave(p.itemID)
+			local got = math.max(0, now - p.have)
+			local extra = math.min(got, now - p.want)
+			if extra > 0 then forBank[#forBank + 1] = string.format("%dx %s", extra, p.name) end
 			local text
 			if got > 0 then
 				text = string.format("%dx %s", got, p.name)
@@ -309,6 +314,10 @@ function Restocker:RunVendor(manual)
 			lines[#lines + 1] = text
 		end
 		Announce(string.format("bought %s for about %s.", table.concat(lines, ", "), FormatMoney(math.floor(spent + 0.5))))
+		if #forBank > 0 then
+			Announce("|cffffd100Bought for your bank: " .. table.concat(forBank, ", ") .. ". Visit a bank before you head out.|r")
+			if ns.db.settings.announce then UIErrorsFrame:AddMessage("Restocked for the bank: visit a bank before you head out", 1, 0.82, 0) end
+		end
 	end)
 end
 
@@ -601,8 +610,7 @@ end
 -- Auction house: how many to buy to fill the bags, plus the bank stock when the
 -- surplus is deposited and has a limit. Auctionator does the search and the buying.
 -- ------------------------------------------------------------------
-function ns.ToBuy(itemID, cfg)
-	if not (cfg.enabled and cfg.ah) then return 0 end
+local function Shortfall(itemID, cfg)
 	local goal, own = cfg.want, ns.GetHave(itemID)
 	if cfg.bank then
 		own = own + ns.GetBankCount(itemID)
@@ -610,7 +618,31 @@ function ns.ToBuy(itemID, cfg)
 	end
 	return math.max(0, goal - own)
 end
+function ns.ToBuy(itemID, cfg)
+	return cfg.enabled and cfg.ah and Shortfall(itemID, cfg) or 0
+end
+-- At a vendor the bags are always filled, even when the bank has a surplus.
+function ns.ToBuyAtVendor(itemID, cfg)
+	return math.max(cfg.want - ns.GetHave(itemID), Shortfall(itemID, cfg))
+end
 StockpileToBuy = ns.ToBuy	-- for the Titan button in Rogan Preferences
+
+-- Estimated cost of everything RunAuction would buy, at the lowest price Auctionator last saw.
+-- Returns the total, the list of items, and how many of them have no known price.
+function ns.AuctionCost()
+	local price = Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID
+	local total, unknown, list = 0, 0, {}
+	for itemID, cfg in pairs(ns.db.items) do
+		local n = ns.ToBuy(itemID, cfg)
+		if n > 0 then
+			local each = price and price("Stockpile", itemID)
+			if each then total = total + each * n else unknown = unknown + 1 end
+			list[#list + 1] = { name = GetItemInfo(itemID) or ("Item " .. itemID), count = n, cost = each and each * n }
+		end
+	end
+	table.sort(list, function(a, b) return a.name < b.name end)
+	return total, list, unknown
+end
 
 function Restocker:RunAuction()
 	if not self.auctionOpen then Print("Open the auction house first.") return end
@@ -751,6 +783,22 @@ local function VerifyPending()
 	end
 end
 
+-- Baganator sorts the bags when they open, which is also when a bank pass starts. Two
+-- movers at once swap the wrong stacks. Its sorter has a timer or an OnUpdate script
+-- for exactly as long as a sort is running.
+local function Sorting(view)
+	local sorter = type(view) == "table" and view.sortManager	-- the guild view's currentTab is a number
+	return sorter and (sorter.timer or sorter:GetScript("OnUpdate")) and true or false
+end
+local function BaganatorSorting()
+	local skins = Baganator and Baganator.API and Baganator.API.Skins
+	if not (skins and skins.GetAllFrames) then return false end
+	for _, frame in ipairs(skins.GetAllFrames()) do
+		if Sorting(frame.region) or Sorting(frame.region.currentTab) then return true end
+	end
+	return false
+end
+
 local function MoveStep()
 	if not mover then return end
 	local store = mover.store
@@ -765,6 +813,7 @@ local function MoveStep()
 		-- rather than idling for another one.
 	end
 	if CursorHasItem and CursorHasItem() then return end -- player is holding something
+	if BaganatorSorting() then return end
 	if not store.Ready() then return end
 
 	-- Completed jobs stay in the plan (marked done) so the summary can list them.
@@ -836,6 +885,11 @@ function Restocker:RunStorage(which, manual)
 		return
 	end
 	if mover then return end -- already running
+	if BaganatorSorting() then	-- count and move once the sort is done
+		if manual == true then Print("Waiting for Baganator to finish sorting.") end
+		C_Timer.After(0.2, function() self:RunStorage(which, manual and "waiting") end)
+		return
+	end
 
 	ns.RefreshBankSnapshot()
 	local plan, tracked = {}, 0

@@ -1,3 +1,18 @@
+# Stockpile 1.1.1-jeff3 - 2026-12-30
+
+First public release of this version, based on Stockpile 1.1.1.
+
+## Added
+- Max in bank: a bank target per item. Deposits stop there and the rest stays in your bags.
+- Auction house source: the Restock button searches for what you are short of through Auctionator, with the amounts filled in and an estimated cost on the button. Hover it for the cost of each item.
+- Vendors also buy what your bank is short of when Bank and Deposit extra are ticked, with a reminder to visit a bank.
+
+## Changes
+- Vendor buying is set per item and is off for new items. The gold reserve is gone.
+- New items start with only Bank ticked, and automatic guild bank restocking starts off.
+- Ammo goes into the quiver before normal bags.
+- Restocking waits while Baganator is sorting.
+
 # Stockpile 1.1.1 - 2026-10-11
 
 ## Fixes

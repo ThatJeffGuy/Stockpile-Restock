@@ -31,7 +31,7 @@ local COL = {
 }
 
 local SOURCE_TIPS = {
-	vendor = "Buy from any merchant that sells it, up to Max carried.",
+	vendor = "Buy from any merchant that sells it, up to Max carried.\nAlso buys the Max in bank when Bank and Deposit extra are ticked.",
 	bank   = "Withdraw from your bank when short. With Extras ticked, deposit the surplus too.",
 	guild  = "Withdraw from any guild bank tab you can view when short (respects withdrawal limits). With Extras ticked, deposit the surplus into the tab you have open.",
 	ah     = "At the auction house, Restock searches for what you are short of in Auctionator with the amount filled in. You confirm each purchase.\nCounts your bank too, and also buys the Max in bank when Deposit extra is ticked.",
@@ -972,7 +972,7 @@ end
 -- ------------------------------------------------------------------
 -- "Restock" button on the merchant, bank and auction house windows
 -- ------------------------------------------------------------------
-local function AttachButton(parentName, key, onClick)
+local function AttachButton(parentName, key, onClick, onEnter)
 	local parent = _G[parentName]
 	if not parent or UI[key] then return end
 	local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
@@ -980,7 +980,7 @@ local function AttachButton(parentName, key, onClick)
 	b:SetPoint("BOTTOMRIGHT", parent, "TOPRIGHT", -8, 2)
 	b:SetText("Restock")
 	b:SetScript("OnClick", onClick)
-	b:SetScript("OnEnter", function(self) ShowTextTooltip(self, "Stockpile", "Run a restock pass now. Right-click to open the list.") end)
+	b:SetScript("OnEnter", onEnter or function(self) ShowTextTooltip(self, "Stockpile", "Run a restock pass now. Right-click to open the list.") end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	UI[key] = b
@@ -999,9 +999,53 @@ function UI:OnBankShow()
 	end)
 end
 
+local function RoundMoney(copper)
+	return ns.FormatMoney(copper >= 100 and math.floor(copper / 100 + 0.5) * 100 or copper)
+end
+
+local function UpdateCost(b)
+	local total, list, unknown = ns.AuctionCost()
+	local text = "Restock"
+	if #list > 0 then
+		text = text .. (total > 0 and " ~" .. RoundMoney(total) or "") .. (unknown > 0 and " + ?" or "")
+	end
+	if b.costText == text then return end
+	b.costText = text
+	b:SetText(text)
+	b:SetWidth(math.max(96, b:GetTextWidth() + 24))
+end
+
+local function ShowCostTooltip(b)
+	local total, list, unknown = ns.AuctionCost()
+	GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Stockpile", 1, 1, 1)
+	if #list == 0 then
+		GameTooltip:AddLine("Nothing to buy.")
+	else
+		for _, item in ipairs(list) do
+			GameTooltip:AddDoubleLine(item.count .. " x " .. item.name, item.cost and RoundMoney(item.cost) or "no price yet", 1, 1, 1, 1, 1, 1)
+		end
+		GameTooltip:AddDoubleLine("Estimated total", RoundMoney(total) .. (unknown > 0 and " + ?" or ""))
+		GameTooltip:AddLine("Uses the lowest price Auctionator last saw. Large amounts can cost more.", nil, nil, nil, true)
+	end
+	GameTooltip:AddLine("Click to search for these items. Right-click to open the list.", nil, nil, nil, true)
+	GameTooltip:Show()
+end
+
 function UI:OnAuctionShow()
 	AttachButton(AuctionHouseFrame and "AuctionHouseFrame" or "AuctionFrame", "auctionButton", function(_, button)
 		if button == "RightButton" then UI:Toggle() else Restocker:RunAuction() end
+	end, ShowCostTooltip)
+	local b = self.auctionButton
+	if not b or b.showsCost then return end
+	b.showsCost = true
+	-- Auctionator has no "price changed" event, so look once a second while the button is visible.
+	local wait = 0
+	b:HookScript("OnUpdate", function(_, elapsed)
+		wait = wait - elapsed
+		if wait > 0 then return end
+		wait = 1
+		UpdateCost(b)
 	end)
 end
 

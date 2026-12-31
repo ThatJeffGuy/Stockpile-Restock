@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Stockpile
 ## Notes: Keep your bags topped up from the bank, vendors and the auction house. Drag items in, set how many you want.|n|cff00ccff/stockpile|r to open.
-## Author: Jon, changed by Jeff (bank max, auction house)
-## Version: 1.1.1-jeff2
+## Author: Jon (jonlipin), changed by Jeff
+## Version: 1.1.1-jeff3
 ## LoadSavedVariablesFirst: 1
 ## SavedVariablesPerCharacter: StockpileDB
 ## OptionalDeps: Auctionator
